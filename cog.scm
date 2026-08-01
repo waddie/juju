@@ -18,7 +18,7 @@
 ;;; Forge copies this directory to ~/.steel/cogs/juju/.
 
 (define package-name 'juju)
-(define version "0.3.12-alpha")
+(define version "0.3.13-alpha")
 
 ;; Shared library dependencies, installed to ~/.steel/cogs/<name>/ alongside
 ;; juju (Forge does this; install.sh does the same by hand). One installed copy
@@ -31,7 +31,7 @@
      #:git-url
      "https://github.com/waddie/ui-utils.hx"
      #:sha
-     "cc4f117ca67072d18b55fba0608d0ed2c5340763")
+     "2b79482fb1fb9fb1f0d53da4f3b3b6a93cac8659")
     (#:name "run-command"
      #:git-url
      "https://github.com/waddie/run-command.scm"
