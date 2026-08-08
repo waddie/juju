@@ -5,7 +5,7 @@
 # every suite and aggregates them.
 #
 # Requires `steel` on PATH and must run from the repository root so the
-# file-relative requires (../cogs/juju/...) resolve. juju's modules require the
+# file-relative requires (../src/...) resolve. juju's modules require the
 # shared ui-utils.hx library and the run-command cog from ~/.steel/cogs, and
 # the suites require the steel-test package there, so all three must be
 # installed first.

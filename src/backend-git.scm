@@ -321,6 +321,10 @@
 ;;; target is a hash:
 ;;;   (hash 'type 'file 'section <kind> 'path <path>)   per-file worktree/index
 ;;;   (hash 'type 'commit 'rev <rev>)                   a commit's full diff
+;;;   (hash 'type 'commit-files 'rev <rev>)             the same, per file
+;;;   (hash 'type 'worktree)                            all tracked changes
+;;; 'commit yields a flat hunk list; 'commit-files yields one entry per file
+;;; (see `parse-diff-files`), which is what the diff view needs to label them.
 ;;; Diffs legitimately exit non-zero (e.g. --no-index), so stdout is parsed
 ;;; regardless of exit code.
 
@@ -330,6 +334,7 @@
     (cond
       [(eq? type 'file) (git-file-diff root target)]
       [(eq? type 'commit) (git-commit-hunks root (hash-ref target 'rev))]
+      [(eq? type 'commit-files) (git-commit-files root (hash-ref target 'rev))]
       [(eq? type 'worktree)
         ;; All tracked changes against HEAD (staged and unstaged).
         (parse-unified-diff (vcs-stdout (run-vcs root "git" (list "diff" "HEAD"))))]
@@ -351,6 +356,10 @@
 (define (git-commit-hunks root rev)
   (let ([res (run-vcs root "git" (list "show" "--format=" rev))])
     (parse-unified-diff (vcs-stdout res))))
+
+(define (git-commit-files root rev)
+  (let ([res (run-vcs root "git" (list "show" "--format=" rev))])
+    (parse-diff-files (vcs-stdout res))))
 
 ;;; Log ;;;
 

@@ -14,9 +14,9 @@
 ;;; Requires the steel-test package in ~/.steel/cogs.
 
 (require "steel-test/test.scm")
-(require "../cogs/juju/model.scm")
-(require "../cogs/juju/backend-git.scm")
-(require "../cogs/juju/backend-jj.scm")
+(require "../src/model.scm")
+(require "../src/backend-git.scm")
+(require "../src/backend-jj.scm")
 
 (define PORCELAIN
   (list

@@ -12,6 +12,12 @@
 ;;; each body line by its leading character, and reads the metadata lines
 ;;; (binary marker, rename headers) the renderer labels and partial-hunk staging
 ;;; must refuse. Pure functions: text in, structs out.
+;;;
+;;; `parse-unified-diff` reads one file's diff and drops the `diff --git` header
+;;; block, which is all a caller wants when it already knows the path (the
+;;; per-file fetches behind the status view). `parse-diff-files` is the
+;;; multi-file entry point: it cuts a stream on those headers first, so a
+;;; whole-commit diff keeps its per-file attribution.
 
 (require "ui-utils.hx/strings.scm")
 (require "model.scm")
@@ -20,14 +26,20 @@
   parse-diff-flags
   parse-hunk-header
   diff-header-lines
-  build-apply-patch)
+  build-apply-patch
+  parse-diff-files)
 
 ;;@doc
 ;; Parse the body of one file's unified diff into a list of `hunk` structs.
 ;; Lines before the first `@@` (the `diff --git`/`index`/`---`/`+++` headers)
 ;; are ignored here; `parse-diff-flags` reads them separately.
 (define (parse-unified-diff text)
-  (let loop ([lines (split-lines text)]
+  (parse-hunk-lines (split-lines text)))
+
+;; The body of `parse-unified-diff` over an already-split line list, so the
+;; multi-file path below can hand its chunks straight over.
+(define (parse-hunk-lines all-lines)
+  (let loop ([lines all-lines]
              [current #f] ; (cons header-info reversed-body-lines) or #f
              [acc '()])
     (cond
@@ -139,11 +151,19 @@
 ;; lines). Returned as a list of strings, in order. These are required verbatim
 ;; at the top of a constructed patch.
 (define (diff-header-lines text)
-  (let loop ([lines (split-lines text)] [acc '()])
-    (cond
-      [(null? lines) (reverse acc)]
-      [(hunk-header-line? (car lines)) (reverse acc)]
-      [else (loop (cdr lines) (cons (car lines) acc))])))
+  (header-block (split-lines text)))
+
+;; The same over an already-split line list. Scanning stops at the first hunk
+;; because a deleted line reading "-- x" renders as "--- x" in the body and
+;; would otherwise be mistaken for the pre-image marker.
+(define (header-block lines)
+  (collect-header lines '()))
+
+(define (collect-header lines acc)
+  (cond
+    [(null? lines) (reverse acc)]
+    [(hunk-header-line? (car lines)) (reverse acc)]
+    [else (collect-header (cdr lines) (cons (car lines) acc))]))
 
 ;;@doc
 ;; Build a patch string from `header-lines` (see `diff-header-lines`) and
@@ -262,34 +282,218 @@
 ;;   'new-file? / 'deleted? mode-change markers
 ;; Partial-hunk staging consults these to refuse cases it cannot patch safely.
 (define (parse-diff-flags text)
-  (let loop ([lines (split-lines text)]
-             [flags (hash 'binary? #f
-                     'rename?
-                     #f
-                     'orig-path
-                     #f
-                     'new-file?
-                     #f
-                     'deleted?
-                     #f)])
+  (diff-flags-from-lines (split-lines text) (empty-diff-flags)))
+
+;; Fold the header lines into the flags hash. Plain recursion, not a named let:
+;; carrying this hash through a named-let binding miscompiles (see CLAUDE.md).
+(define (diff-flags-from-lines lines flags)
+  (cond
+    [(null? lines) flags]
+    ;; Stop scanning at the first hunk; metadata is all above it.
+    [(hunk-header-line? (car lines)) flags]
+    [else (diff-flags-from-lines (cdr lines) (flag-line flags (car lines)))]))
+
+(define (empty-diff-flags)
+  (hash 'binary? #f
+    'rename?
+    #f
+    'orig-path
+    #f
+    'new-file?
+    #f
+    'deleted?
+    #f))
+
+(define (flag-line flags line)
+  (cond
+    [(string-prefix? "Binary files " line) (hash-insert flags 'binary? #t)]
+    [(string-prefix? "GIT binary patch" line) (hash-insert flags 'binary? #t)]
+    [(string-prefix? "rename from " line)
+      (hash-insert (hash-insert flags 'rename? #t)
+        'orig-path
+        (string-trim (string-drop line (string-length "rename from "))))]
+    [(string-prefix? "copy from " line)
+      (hash-insert (hash-insert flags 'rename? #t)
+        'orig-path
+        (string-trim (string-drop line (string-length "copy from "))))]
+    [(string-prefix? "new file mode" line) (hash-insert flags 'new-file? #t)]
+    [(string-prefix? "deleted file mode" line) (hash-insert flags 'deleted? #t)]
+    [else flags]))
+
+;;; Multi-file diffs ;;;
+;;;
+;;; `git show`, `git diff` over more than one path and `jj diff --git` all emit
+;;; one `diff --git` header block per file. The single-file parser throws those
+;;; away, so a whole-commit diff comes out as an unattributed hunk stream. This
+;;; cuts the stream on those headers first and keeps each file's path and
+;;; metadata beside its hunks, reusing the single-file parsers per chunk.
+;;;
+;;; The stream is split into lines once and the chunks are passed on as lines,
+;;; so nothing here re-splits what it has already cut apart. Each public parser
+;;; above is a thin `split-lines` wrapper over the line-list body this path
+;;; shares (`parse-hunk-lines`, `diff-flags-from-lines`, `header-block`).
+;;;
+;;; Definition order matters: a helper used here must appear above its caller,
+;;; or the module fails to load with `FreeIdentifier`.
+
+;;@doc
+;; Split a multi-file unified diff into one entry per file, in stream order.
+;; Each entry is a hash:
+;;   'path        the file's path: the post-image, or the pre-image when the
+;;                file was deleted; #f when the headers carry none
+;;   'orig-path   the rename/copy source, or #f
+;;   'status-code 'added / 'deleted / 'renamed / 'copied / 'modified
+;;   'flags       the `parse-diff-flags` hash for this file
+;;   'hunks       the file's hunks ('() for a binary or pure-rename diff)
+;; A stream with no `diff --git` header at all is treated as one file.
+(define (parse-diff-files text)
+  (file-entries (file-chunks (split-lines text)) '()))
+
+(define (file-entries chunks acc)
+  (if (null? chunks)
+    (reverse acc)
+    (file-entries (cdr chunks) (cons (file-entry (car chunks)) acc))))
+
+(define (make-file-entry path orig-path status-code flags hunks)
+  (hash 'path path
+    'orig-path
+    orig-path
+    'status-code
+    status-code
+    'flags
+    flags
+    'hunks
+    hunks))
+
+(define (file-entry lines)
+  (let ([header (header-block lines)]
+        [flags (diff-flags-from-lines lines (empty-diff-flags))])
+    (make-file-entry (entry-path header)
+      (hash-ref flags 'orig-path)
+      (entry-status header flags)
+      flags
+      (parse-hunk-lines lines))))
+
+;;; Cutting the stream ;;;
+
+;; One line list per file. Anything before the first `diff --git` is dropped
+;; unless there is no such header anywhere, in which case the whole stream is one
+;; file (a bare `diff -u`, or output already narrowed to a single path).
+(define (file-chunks lines)
+  (drop-preamble (collect-chunks lines #f '())))
+
+(define (collect-chunks lines current acc)
+  (cond
+    [(null? lines) (reverse (close-chunk current acc))]
+    [(file-header-line? (car lines))
+      (collect-chunks (cdr lines) (list (car lines)) (close-chunk current acc))]
+    [current (collect-chunks (cdr lines) (cons (car lines) current) acc)]
+    [else (collect-chunks (cdr lines) (list (car lines)) acc)]))
+
+(define (close-chunk current acc)
+  (if current (cons (reverse current) acc) acc))
+
+(define (drop-preamble chunks)
+  (if (or (null? chunks) (null? (cdr chunks)) (file-header-line? (car (car chunks))))
+    chunks
+    (cdr chunks)))
+
+;;; Reading a chunk's headers ;;;
+
+(define (find-line lines prefix)
+  (cond
+    [(null? lines) #f]
+    [(string-prefix? prefix (car lines)) (car lines)]
+    [else (find-line (cdr lines) prefix)]))
+
+;; The path a file entry is filed under. The `+++` marker names the post-image
+;; and is preferred; a deletion points it at /dev/null, so the `---` pre-image
+;; stands in. A pure rename has neither marker, leaving the rename target, and
+;; the `diff --git` line is the last resort (ambiguous when an unquoted path
+;; holds a space, which is exactly when git quotes it instead).
+(define (entry-path header)
+  (let ([new (marker-path header "+++ ")]
+        [old (marker-path header "--- ")]
+        [renamed (rename-target header)]
+        [from-git (git-line-path header)])
     (cond
-      [(null? lines) flags]
-      ;; Stop scanning at the first hunk; metadata is all above it.
-      [(hunk-header-line? (car lines)) flags]
-      [else
-        (let ([line (car lines)])
-          (loop (cdr lines)
-            (cond
-              [(string-prefix? "Binary files " line) (hash-insert flags 'binary? #t)]
-              [(string-prefix? "GIT binary patch" line) (hash-insert flags 'binary? #t)]
-              [(string-prefix? "rename from " line)
-                (hash-insert (hash-insert flags 'rename? #t)
-                  'orig-path
-                  (string-trim (string-drop line (string-length "rename from "))))]
-              [(string-prefix? "copy from " line)
-                (hash-insert (hash-insert flags 'rename? #t)
-                  'orig-path
-                  (string-trim (string-drop line (string-length "copy from "))))]
-              [(string-prefix? "new file mode" line) (hash-insert flags 'new-file? #t)]
-              [(string-prefix? "deleted file mode" line) (hash-insert flags 'deleted? #t)]
-              [else flags])))])))
+      [new new]
+      [old old]
+      [renamed renamed]
+      [else from-git])))
+
+;; The path from a `--- a/x` / `+++ b/x` marker: unquoted, with the a//b/
+;; prefix removed. #f when the marker is absent or names /dev/null.
+(define (marker-path header prefix)
+  (let ([line (find-line header prefix)])
+    (if line (marker-path-of line prefix) #f)))
+
+(define (marker-path-of line prefix)
+  (let ([raw (marker-tail line prefix)])
+    (if (string=? raw "/dev/null") #f (strip-side-prefix raw))))
+
+(define (marker-tail line prefix)
+  (unquote-path (string-trim (string-drop line (string-length prefix)))))
+
+(define (strip-side-prefix p)
+  (if (or (string-prefix? "a/" p) (string-prefix? "b/" p)) (string-drop p 2) p))
+
+;; The target of a rename or copy, the only path a pure-rename diff carries.
+(define (rename-target header)
+  (let ([renamed (find-line header "rename to ")]
+        [copied (find-line header "copy to ")])
+    (cond
+      [renamed (marker-tail renamed "rename to ")]
+      [copied (marker-tail copied "copy to ")]
+      [else #f])))
+
+(define (git-line-path header)
+  (let ([line (find-line header "diff --git ")])
+    (if line (git-line-path-of (string-drop line (string-length "diff --git "))) #f)))
+
+(define (git-line-path-of rest)
+  (if (string-prefix? "\"" rest)
+    (quoted-b-side rest)
+    (last-token rest)))
+
+(define (last-token rest)
+  (let ([toks (split-many rest " ")])
+    (if (null? toks) #f (strip-side-prefix (list-ref toks (- (length toks) 1))))))
+
+;; `"a/x y" "b/x y"` -> the second quoted token, unquoted and unprefixed.
+(define (quoted-b-side rest)
+  (let ([toks (split-many rest "\" \"")])
+    (if (< (length toks) 2)
+      #f
+      (strip-side-prefix (unquote-path (string-append "\"" (list-ref toks 1)))))))
+
+(define (entry-status header flags)
+  (cond
+    [(hash-ref flags 'new-file?) 'added]
+    [(hash-ref flags 'deleted?) 'deleted]
+    [(find-line header "copy from ") 'copied]
+    [(hash-ref flags 'rename?) 'renamed]
+    [else 'modified]))
+
+;;; Quoted paths ;;;
+;;;
+;;; git quotes a path holding a control, quote or non-ASCII byte in C style.
+;;; Undo the escapes juju can meet; an unrecognised one keeps its character.
+
+(define (unquote-path s)
+  (if (and (>= (string-length s) 2) (string-prefix? "\"" s) (string-suffix? "\"" s))
+    (unescape-path (substring s 1 (- (string-length s) 1)) 0 '())
+    s))
+
+(define (unescape-path s i acc)
+  (cond
+    [(>= i (string-length s)) (list->string (reverse acc))]
+    [(and (char=? (string-ref s i) #\\) (< (+ i 1) (string-length s)))
+      (unescape-path s (+ i 2) (cons (escaped-char (string-ref s (+ i 1))) acc))]
+    [else (unescape-path s (+ i 1) (cons (string-ref s i) acc))]))
+
+(define (escaped-char c)
+  (cond
+    [(char=? c #\t) #\tab]
+    [(char=? c #\n) #\newline]
+    [else c]))

@@ -43,7 +43,7 @@ Add the `require` line above to your `init.scm` and restart Helix.
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `:juju` / `:juju-status`          | Open the status view                                                                                                 |
 | `:juju-log`                       | Recent commits / changes, with actions on the change under the cursor                                                |
-| `:juju-diff`                      | Working-copy diff                                                                                                    |
+| `:juju-diff`                      | Working-copy diff, in the diff view                                                                                  |
 | `:juju-blame`                     | Blame the current file interactively (show, chase revisions)                                                         |
 | `:juju-backend git\|jj`           | Set or report the backend for this workspace                                                                         |
 | `:juju-stage`                     | Stage the current file (`git`)                                                                                       |
@@ -118,6 +118,7 @@ where the action applies to whatever is selected.
 | `/`                  | Search; `n` / `N` jump to the next / previous match       |
 | `Tab`                | Fold / unfold the section or file under the cursor        |
 | `Enter`              | Visit a file / show a commit’s diff / fold a section      |
+| `d`                  | Diff view over the whole working copy                     |
 | `v`                  | Mark / unmark the current row for a multi-row action      |
 | `s` / `u`            | Stage / unstage the selection                             |
 | `x`                  | Discard files / drop stash / abandon commit (confirms)    |
@@ -142,6 +143,52 @@ commit row, and `e` extends everywhere except on a commit row under `jj`, where
 it edits that change. History keys (`V` / `y` / `r` / `b`) act on commit rows in
 the recent, bookmark, and unpushed/unpulled sections. Keys for features a
 backend lacks (staging under `jj`, stash under `jj`) are inert.
+
+## Diff view
+
+`:juju-diff` (or `d` in the status view) opens every change in the working copy
+as one diff: per file, foldable, and stageable where you are reading it. `Enter`
+on a commit row in the status or log view opens that commit's diff in the same
+view, read-only.
+
+`t` switches between unified and side by side. Side by side pairs each run of
+deletions with the additions that replace it and numbers both files:
+
+```
+  ▾ modified src/parse.rs
+  @@ -12,7 +12,9 @@
+    12 fn parse(text: &str) {      │   12 fn parse(text: &str) {
+    13     let mut acc = vec![];   │   13     let mut acc = Vec::new();
+                                   │   14     let mut seen = 0;
+    14     for line in lines {     │   15     for line in lines {
+```
+
+| Key                  | Action                                     |
+| -------------------- | ------------------------------------------ |
+| `t`                  | Unified / side by side                     |
+| `j` / `k`, `↑` / `↓` | Move                                       |
+| `Ctrl-d` / `Ctrl-u`  | Page down / up                             |
+| `Home` / `End`       | First / last                               |
+| `}` / `{` / `^`      | Next / previous / enclosing section        |
+| `/`                  | Search; `n` / `N` jump between matches     |
+| `Tab`                | Fold / unfold the file                     |
+| `Enter`              | Open the file at the line under the cursor |
+| `v`                  | Mark / unmark the current row              |
+| `s` / `u` / `x`      | Stage / unstage / discard the selection    |
+| `S` / `U`            | Stage all / unstage all                    |
+| `c` / `a`            | Commit / amend                             |
+| `g`                  | Refresh                                    |
+| `?`                  | Key reference                              |
+| `q` / `Esc`          | Close                                      |
+
+Selection works as it does in the status view. One side-by-side row can hold
+both a deletion and the addition replacing it, and acting on it moves the whole
+change: staging that row stages both halves. A commit's diff is history, so the
+mutation keys report and do nothing there.
+
+The mode is remembered, so the next diff opens the way the last one was left.
+The status view's inline diffs stay unified: they sit in a narrow column under a
+file row, where two columns would not read.
 
 ## Log view
 
@@ -230,15 +277,16 @@ all-zero id and have no commit to show.
 Settings are plain functions you call from `init.scm` after requiring juju. All
 have (hopefully) sensible defaults; set only what you want to change.
 
-| Setter                              | Default   | Effect                                      |
-| ----------------------------------- | --------- | ------------------------------------------- |
-| `(set-juju-recent-count! n)`        | `10`      | Entries in the Recent section               |
-| `(set-juju-log-count! n)`           | `50`      | Entries `:juju-log` lists / load-more page  |
-| `(set-juju-colocated-default! sym)` | `'jj`     | Backend for a colocated repo (`'git`/`'jj`) |
-| `(set-juju-auto-refresh! bool)`     | `#t`      | Typed commands refresh an open view         |
-| `(set-juju-warn-colocated! bool)`   | `#t`      | Show the colocated `git`→`jj` desync note   |
-| `(set-juju-overlay-scale! pct)`     | `90`      | Overlay size, percent of the terminal       |
-| `(set-juju-section-color! sym)`     | `'yellow` | Section-header colour                       |
+| Setter                              | Default    | Effect                                      |
+| ----------------------------------- | ---------- | ------------------------------------------- |
+| `(set-juju-recent-count! n)`        | `10`       | Entries in the Recent section               |
+| `(set-juju-log-count! n)`           | `50`       | Entries `:juju-log` lists / load-more page  |
+| `(set-juju-colocated-default! sym)` | `'jj`      | Backend for a colocated repo (`'git`/`'jj`) |
+| `(set-juju-auto-refresh! bool)`     | `#t`       | Typed commands refresh an open view         |
+| `(set-juju-warn-colocated! bool)`   | `#t`       | Show the colocated `git`→`jj` desync note   |
+| `(set-juju-overlay-scale! pct)`     | `90`       | Overlay size, percent of the terminal       |
+| `(set-juju-section-color! sym)`     | `'yellow`  | Section-header colour                       |
+| `(set-juju-diff-mode! sym)`         | `'unified` | Diff view mode: `'unified` or `'split`      |
 
 The colour symbol is one of `'yellow 'green 'cyan 'blue 'magenta 'red 'white`
 (an unknown name falls back to the theme default).

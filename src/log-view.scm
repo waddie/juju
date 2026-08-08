@@ -21,6 +21,7 @@
 (require "backend-interface.scm")
 (require "model.scm")
 (require "view-rows.scm")
+(require "diff-view.scm")
 (require "render.scm") ; juju-tag->style
 (require "ui-utils.hx/keys.scm")
 (require "ui-utils.hx/overlay-view.scm")
@@ -178,15 +179,11 @@
   (do-rev-op! state 'rebase "rebase onto"
     (lambda (b rev) (backend-rebase b (hash 'onto rev)))))
 
-;; Enter: the commit's diff in a text view stacked above the log.
+;; Enter: the commit's diff in the diff view, stacked above the log.
 (define (show-at-cursor! state)
   (clear-message! state)
   (let ([c (cursor-commit state)])
-    (when c
-      (let ([shown (backend-show (lv-state-backend state) (commit-record-id c))])
-        (show-text-view
-          (string-append " " (commit-record-short-id c) "  " (commit-record-subject c) " ")
-          (commit-show-lines shown))))))
+    (if c (open-commit-diff (lv-state-backend state) c) #t)))
 
 ;; A one-screen key reference, shown on `?`.
 (define (help-lines)

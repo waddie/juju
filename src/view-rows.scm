@@ -13,8 +13,15 @@
 ;;; file, or diff line it sits on regardless of folding. This is the spine of
 ;;; the selection-first model. Pure: no component or process dependencies, so it
 ;;; is unit-testable on its own.
+;;;
+;;; `build-rows` takes a display mode. In 'unified (the default, and what the
+;;; status view uses) a diff line is one row of text. In 'split it is a span row
+;;; instead: line-number and text columns for each side, which the drawing
+;;; helpers style separately (see the row contract in ui-utils.hx/draw.scm).
+;;; Everything outside the diff body is identical in both modes.
 
 (require "model.scm")
+(require "diff-split.scm")
 (require "ui-utils.hx/strings.scm")
 
 (provide build-rows
@@ -30,6 +37,7 @@
   row-status-code
   row-hunk-index
   row-body-line-index
+  row-line-refs
   make-row
   ;; navigation and search (pure, over the flat row list)
   section-row-indices
@@ -40,9 +48,7 @@
   search-matches
   ;; projections shared by the overlay views
   blame-rows
-  log-rows
-  commit-show-lines
-  diff-line->display)
+  log-rows)
 
 ;; A row is a hash. Helpers keep call sites readable.
 (define (make-row type tag text object section-kind selectable?)
@@ -79,6 +85,12 @@
 (define (row-body-line-index r)
   (if (hash-contains? r 'body-line-index) (hash-ref r 'body-line-index) #f))
 
+;; A split diff row stands for up to two change lines at once (the deletion and
+;; the addition of one change), so it carries a list of (hunk-index .
+;; body-line-index) pairs instead of the single pair above. '() on rows with no
+;; stageable line; #f on rows that are not split diff rows at all.
+(define (row-line-refs r) (if (hash-contains? r 'line-refs) (hash-ref r 'line-refs) #f))
+
 ;;@doc
 ;; Cache key for a file's fetched diff: section kind + path.
 (define (diff-cache-key section-kind path)
@@ -87,14 +99,17 @@
 ;;@doc
 ;; Build the row list for `st`, consulting `fold` for collapse/expand state and
 ;; `diff-cache` (a hash of diff-cache-key -> list of hunk) for already-fetched
-;; diffs. Header labels come first, then each section and its items.
-(define (build-rows st fold diff-cache)
-  (append
-    (header-rows (status-header st))
-    (list (blank-row))
-    (apply append
-      (map (lambda (sec) (section-rows sec fold diff-cache))
-        (status-sections st)))))
+;; diffs. Header labels come first, then each section and its items. The
+;; optional trailing argument is the diff display mode, 'unified (default) or
+;; 'split.
+(define (build-rows st fold diff-cache . opt)
+  (let ([mode (if (pair? opt) (car opt) 'unified)])
+    (append
+      (header-rows (status-header st))
+      (list (blank-row))
+      (apply append
+        (map (lambda (sec) (section-rows sec fold diff-cache mode))
+          (status-sections st))))))
 
 (define (header-rows header)
   (map (lambda (pair)
@@ -107,7 +122,7 @@
 
 (define (blank-row) (make-row 'blank 'info "" #f #f #f))
 
-(define (section-rows sec fold diff-cache)
+(define (section-rows sec fold diff-cache mode)
   (let* ([kind (section-kind sec)]
          [collapsed? (section-collapsed? sec)]
          [items (section-items sec)]
@@ -123,15 +138,15 @@
     (if collapsed?
       (list head)
       (append (list head)
-        (apply append (map (lambda (it) (item-rows it kind fold diff-cache)) items))
+        (apply append (map (lambda (it) (item-rows it kind fold diff-cache mode)) items))
         (list (blank-row))))))
 
-(define (item-rows item kind fold diff-cache)
+(define (item-rows item kind fold diff-cache mode)
   (if (file-item? item)
-    (file-rows item kind fold diff-cache)
+    (file-rows item kind fold diff-cache mode)
     (commit-rows item kind)))
 
-(define (file-rows fi kind fold diff-cache)
+(define (file-rows fi kind fold diff-cache mode)
   (let* ([path (file-item-path fi)]
          [expanded? (fold-file-expanded? fold kind path)]
          [caret (if expanded? "  ▾ " "  ▸ ")]
@@ -148,7 +163,7 @@
       (list head)
       (let ([hunks (let ([k (diff-cache-key kind path)])
                     (if (hash-contains? diff-cache k) (hash-ref diff-cache k) #f))])
-        (cons head (diff-rows hunks fi kind))))))
+        (cons head (diff-rows hunks fi kind mode))))))
 
 (define (rename-suffix fi)
   (let ([e (file-item-extra fi)])
@@ -171,7 +186,7 @@
 ;; Diff rows under an expanded file. #f hunks = not yet fetched; '() = no diff.
 ;; Each hunk is numbered by its position so a selected diff row can be tied back
 ;; to the exact hunk and line the partial-staging patch builder needs.
-(define (diff-rows hunks fi kind)
+(define (diff-rows hunks fi kind mode)
   (cond
     [(not hunks) (list (make-row 'info 'info "      (loading diff…)" #f #f #f))]
     [(null? hunks) (list (make-row 'info 'info "      (no diff)" #f #f #f))]
@@ -179,7 +194,11 @@
       (let loop ([hs hunks] [hi 0] [acc '()])
         (if (null? hs)
           (apply append (reverse acc))
-          (loop (cdr hs) (+ hi 1) (cons (hunk-rows (car hs) fi kind hi) acc))))]))
+          (loop (cdr hs) (+ hi 1)
+            (cons (if (eq? mode 'split)
+                   (split-hunk-view-rows (car hs) fi kind hi)
+                   (hunk-rows (car hs) fi kind hi))
+              acc))))]))
 
 ;; Thread the new-file line number down each hunk body so a diff row knows which
 ;; line it lands on. It starts at the hunk's new-range start and advances on
@@ -222,6 +241,114 @@
         (file-item-path fi))
       'status-code
       (file-item-status-code fi))))
+
+;;; Split (side-by-side) diff rows ;;;
+;;;
+;;; The same hunk as above, drawn in two columns. Each row is a span row: the
+;;; drawing helper resolves the column widths and styles each column
+;;; separately, which is what lets one line be red on the left and green on the
+;;; right. Alongside the spans a row keeps 'text (the concatenation, so search
+;;; still reads rows as text) and 'line-refs (the change lines it stands for, so
+;;; a selection still resolves to patch lines).
+
+;; Width of a line-number column, its digits right-aligned with one space of
+;; separation on each side.
+(define LINE-NO-WIDTH 6)
+
+(define (split-hunk-view-rows h fi kind hunk-index)
+  (cons
+    (make-row 'diff 'diff-header (string-append "  " (hunk-header h)) fi kind #f)
+    (let loop ([srs (split-hunk-rows h)] [acc '()])
+      (if (null? srs)
+        (reverse acc)
+        (loop (cdr srs) (cons (split-view-row (car srs) fi kind hunk-index) acc))))))
+
+(define (split-view-row sr fi kind hunk-index)
+  (let* ([left (split-row-left sr)]
+         [right (split-row-right sr)]
+         [k (split-row-kind sr)]
+         [base (make-row 'diff (split-row-tag k) (split-row-text left right) sr kind #t)])
+    (add-row-keys base
+      (split-spans k left right)
+      (split-row-line left right)
+      (split-line-refs hunk-index left right)
+      (file-item-path fi)
+      (file-item-status-code fi))))
+
+;; Built here rather than inline: a multi-line hash in a let binding
+;; miscompiles (see CLAUDE.md).
+(define (add-row-keys row spans line refs path status-code)
+  (hash-insert
+    (hash-insert
+      (hash-insert
+        (hash-insert (hash-insert row 'spans spans) 'line line)
+        'line-refs
+        refs)
+      'path
+      path)
+    'status-code
+    status-code))
+
+;; A whole-row tag for the plain-text consumers (search, and anything reading
+;; row-tag); the per-column tags in the spans are what actually get drawn.
+(define (split-row-tag k)
+  (cond
+    [(eq? k 'context) 'diff-context]
+    [(eq? k 'meta) 'diff-meta]
+    [(eq? k 'del) 'diff-del]
+    [else 'diff-add]))
+
+;; A 'meta row ("\ No newline at end of file") belongs to neither file, so it
+;; runs the full width rather than sitting in a column.
+(define (split-spans k left right)
+  (if (eq? k 'meta)
+    (list (span (side-text left) 'diff-meta))
+    (list (number-span left)
+      (span (side-text left) (side-tag k 'left))
+      (gutter-span)
+      (number-span right)
+      (span (side-text right) (side-tag k 'right)))))
+
+(define (span text tag) (hash 'text text 'tag tag 'flex 1))
+
+(define (number-span side)
+  (hash 'text (line-no-text side) 'tag 'diff-context 'width LINE-NO-WIDTH))
+
+(define (gutter-span) (hash 'text "│" 'tag 'diff-meta 'width 1))
+
+(define (line-no-text side)
+  (if (and side (split-side-line side))
+    (string-append " " (pad-left (number->string (split-side-line side)) (- LINE-NO-WIDTH 2)) " ")
+    ""))
+
+(define (side-text side) (if side (split-side-text side) ""))
+
+;; Deletions colour the left column, additions the right; an absent side is
+;; blank, so its tag only has to not stand out.
+(define (side-tag k which)
+  (cond
+    [(eq? k 'context) 'diff-context]
+    [(eq? which 'left) (if (or (eq? k 'change) (eq? k 'del)) 'diff-del 'diff-context)]
+    [else (if (or (eq? k 'change) (eq? k 'add)) 'diff-add 'diff-context)]))
+
+(define (split-row-text left right)
+  (string-append (side-text left) " " (side-text right)))
+
+;; The new-file line a row maps to, for visiting the file at that line. A
+;; deletion has no new-file line, so its old number is the nearest answer.
+(define (split-row-line left right)
+  (cond
+    [(and right (split-side-line right)) (split-side-line right)]
+    [(and left (split-side-line left)) (split-side-line left)]
+    [else #f]))
+
+(define (split-line-refs hunk-index left right)
+  (append (side-ref hunk-index left) (side-ref hunk-index right)))
+
+(define (side-ref hunk-index side)
+  (if (and side (split-side-index side))
+    (list (cons hunk-index (split-side-index side)))
+    '()))
 
 (define (commit-rows c kind)
   (list (make-row 'commit 'commit
@@ -353,32 +480,3 @@
     " "
     (commit-record-subject c)
     (refs-suffix (commit-record-refs c))))
-
-;;; Commit show projection ;;;
-
-;;@doc
-;; Render a backend-show result (commit metadata + parsed hunks) as plain lines
-;; the text view can colour by leading character.
-(define (commit-show-lines shown)
-  (let ([commit (hash-ref shown 'commit)]
-        [hunks (hash-ref shown 'hunks)])
-    (append
-      (if commit
-        (list
-          (string-append "commit " (commit-record-id commit))
-          (string-append "Author: " (commit-record-author commit))
-          (string-append "Date:   " (commit-record-date commit))
-          ""
-          (string-append "    " (commit-record-subject commit))
-          "")
-        '())
-      (apply append
-        (map (lambda (h) (cons (hunk-header h) (map diff-line->display (hunk-lines h)))) hunks)))))
-
-(define (diff-line->display dl)
-  (let ([k (diff-line-kind dl)] [t (diff-line-text dl)])
-    (cond
-      [(eq? k 'add) (string-append "+" t)]
-      [(eq? k 'del) (string-append "-" t)]
-      [(eq? k 'meta) t]
-      [else (string-append " " t)])))

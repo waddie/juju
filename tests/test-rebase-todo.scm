@@ -15,8 +15,8 @@
 ;;; Requires the steel-test package in ~/.steel/cogs.
 
 (require "steel-test/test.scm")
-(require "../cogs/juju/model.scm")
-(require "../cogs/juju/rebase-todo.scm")
+(require "../src/model.scm")
+(require "../src/rebase-todo.scm")
 
 ;; backend-log yields newest-first; make-todo reverses to oldest-first.
 (define RC-A (make-commit-record "aaaa1111" "aaaa" "ann" "1d" "add a" '()))

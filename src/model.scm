@@ -68,6 +68,7 @@
   make-fold-state
   fold-section-collapsed?
   fold-file-expanded?
+  fold-file-known?
   set-fold-section-collapsed!
   set-fold-file-expanded!
   toggle-fold-section!
@@ -196,6 +197,13 @@
 ;; #t when the file at `path` under `section-kind` is expanded (default #f).
 (define (fold-file-expanded? fold section-kind path)
   (fold-get fold (file-fold-key section-kind path) #f))
+
+;;@doc
+;; #t when `fold` holds an explicit flag for this file, rather than falling back
+;; to the default. A view that wants files open by default uses this to expand
+;; only the ones it has not seen, so a refresh does not undo the user's folds.
+(define (fold-file-known? fold section-kind path)
+  (hash-contains? (unbox fold) (file-fold-key section-kind path)))
 
 (define (set-fold-section-collapsed! fold kind collapsed?)
   (fold-set! fold (section-fold-key kind) collapsed?))

@@ -20,6 +20,7 @@
 (require "model.scm")
 (require "config.scm")
 (require "status-view.scm")
+(require "diff-view.scm")
 (require "text-view.scm")
 (require "view-rows.scm")
 (require "rebase-todo.scm")
@@ -133,13 +134,12 @@
     (lambda () (when (juju-auto-refresh) (refresh-open-view!)))))
 
 ;;@doc
-;; Show the workspace diff (changes against HEAD / the working copy).
+;; Show the workspace diff (changes against HEAD / the working copy) in the diff
+;; view: per file, foldable, and stageable from where you are reading it.
 (define (juju-diff)
   (let ([b (resolve-backend)])
     (when b
-      (let ([hunks (backend-diff b (hash 'type 'worktree))])
-        (show-text-view " juju diff "
-          (if (null? hunks) '() (hunks->lines hunks)))))))
+      (open-worktree-diff b (lambda () (when (juju-auto-refresh) (refresh-open-view!)))))))
 
 ;;@doc
 ;; Blame the current file interactively: Enter shows a line's commit, l chases
@@ -164,7 +164,7 @@
 (define (blame-query-fn b)
   (lambda (file rev before) (run-blame-query b file rev before)))
 
-;; Show a blamed line's commit in a text view. A commit-less result (e.g.
+;; Show a blamed line's commit in the diff view. A commit-less result (e.g.
 ;; git's all-zero "not committed yet" sha) echoes instead.
 (define (blame-show-fn b)
   (lambda (commit-id)
@@ -172,11 +172,7 @@
            [commit (hash-ref shown 'commit)])
       (if (not commit)
         (set-status! "juju: nothing to show (line not committed?)")
-        (show-text-view
-          (string-append " " (commit-record-short-id commit) "  "
-            (commit-record-subject commit)
-            " ")
-          (commit-show-lines shown))))))
+        (open-commit-diff b commit)))))
 
 ;;@doc
 ;; Override which backend the current workspace uses ('git or 'jj), remembered
@@ -1046,22 +1042,3 @@
     [(null? items) #f]
     [(and (file-item? (car items)) (string=? (file-item-path (car items)) rel)) (car items)]
     [else (find-file-item (cdr items) rel)]))
-
-;;; Formatting helpers ;;;
-
-;; Reconstruct displayable diff lines from parsed hunks (for the diff overlay).
-(define (hunks->lines hunks)
-  (apply append
-    (map (lambda (h)
-          (cons (hunk-header h)
-            (map diff-line->string (hunk-lines h))))
-      hunks)))
-
-(define (diff-line->string dl)
-  (let ([k (diff-line-kind dl)]
-        [t (diff-line-text dl)])
-    (cond
-      [(eq? k 'add) (string-append "+" t)]
-      [(eq? k 'del) (string-append "-" t)]
-      [(eq? k 'meta) t]
-      [else (string-append " " t)])))

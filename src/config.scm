@@ -26,6 +26,8 @@
   set-juju-overlay-scale!
   juju-section-color
   set-juju-section-color!
+  juju-diff-mode
+  set-juju-diff-mode!
   workspace-backend-override
   set-workspace-backend-override!
   clear-workspace-backend-override!)
@@ -73,6 +75,15 @@
 (define *section-color* (box 'yellow))
 (define (juju-section-color) (unbox *section-color*))
 (define (set-juju-section-color! sym) (set-box! *section-color* sym))
+
+;; How the diff view draws a diff: 'unified (one column) or 'split (old and new
+;; side by side). The view's `t` key writes back here, so the mode the user last
+;; chose is the mode the next diff opens in. The status view's inline diffs are
+;; always unified; they sit in a narrow column under a file row, where two
+;; columns would not read.
+(define *diff-mode* (box 'unified))
+(define (juju-diff-mode) (unbox *diff-mode*))
+(define (set-juju-diff-mode! sym) (set-box! *diff-mode* sym))
 
 ;; root path -> 'git | 'jj override chosen via :juju-backend.
 (define *overrides* (box (hash)))

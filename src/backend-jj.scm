@@ -277,6 +277,10 @@
 ;;; target hash:
 ;;;   (hash 'type 'file 'path <path>)        change in the working copy
 ;;;   (hash 'type 'commit 'rev <rev>)        a change's full diff
+;;;   (hash 'type 'commit-files 'rev <rev>)  the same, one entry per file
+;;;   (hash 'type 'worktree)                 the working copy's whole diff
+;;; 'commit yields a flat hunk list; 'commit-files yields one entry per file
+;;; (see `parse-diff-files`), which is what the diff view needs to label them.
 
 (define (jj-diff b target)
   (let ([root (backend-root b)]
@@ -290,6 +294,10 @@
         (let ([res (run-vcs root "jj"
                     (list "diff" "-r" (hash-ref target 'rev) "--git"))])
           (parse-unified-diff (vcs-stdout res)))]
+      [(eq? type 'commit-files)
+        (let ([res (run-vcs root "jj"
+                    (list "diff" "-r" (hash-ref target 'rev) "--git"))])
+          (parse-diff-files (vcs-stdout res)))]
       [(eq? type 'worktree)
         (parse-unified-diff
           (vcs-stdout (run-vcs root "jj" (list "diff" "-r" "@" "--git"))))]

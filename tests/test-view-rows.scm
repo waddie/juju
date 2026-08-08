@@ -15,8 +15,8 @@
 ;;; Requires the steel-test package in ~/.steel/cogs.
 
 (require "steel-test/test.scm")
-(require "../cogs/juju/model.scm")
-(require "../cogs/juju/view-rows.scm")
+(require "../src/model.scm")
+(require "../src/view-rows.scm")
 
 (define VR-STATUS
   (make-status
@@ -61,6 +61,55 @@
   (testing "expanded file shows numbered diff rows"
     (is (= 3 (length VR-DIFFROWS)))
     (is (= 2 (row-line (list-ref VR-DIFFROWS 2))))))
+
+;;; Split mode ;;;
+
+;; One deletion replaced by one addition, between two context lines, so the
+;; pairing, both line numbers and the change refs all show up in one hunk.
+(define SPLIT-HUNK
+  (make-hunk "@@ -4,3 +4,3 @@" (cons 4 3) (cons 4 3)
+    (list (make-diff-line 'context "before")
+      (make-diff-line 'del "gone")
+      (make-diff-line 'add "here")
+      (make-diff-line 'context "after"))))
+(define SPLIT-CACHE (hash (diff-cache-key 'unstaged "a.txt") (list SPLIT-HUNK)))
+(define SPLIT-ROWS
+  (filter (lambda (r) (eq? (row-type r) 'diff))
+    (build-rows VR-STATUS VR-FOLD3 SPLIT-CACHE 'split)))
+;; 0 is the @@ header row, then context / change / context.
+(define SPLIT-CHANGE (list-ref SPLIT-ROWS 2))
+(define SPLIT-CONTEXT (list-ref SPLIT-ROWS 1))
+
+(define (span-texts r) (map (lambda (s) (hash-ref s 'text)) (hash-ref r 'spans)))
+(define (span-tags r) (map (lambda (s) (hash-ref s 'tag)) (hash-ref r 'spans)))
+
+(deftest split-mode-rows
+  (testing "unified stays the default"
+    (is (= (build-rows VR-STATUS VR-FOLD3 SPLIT-CACHE)
+         (build-rows VR-STATUS VR-FOLD3 SPLIT-CACHE 'unified))))
+  (testing "one row per paired line, plus the hunk header"
+    (is (= 4 (length SPLIT-ROWS)) "the deletion and its replacement share a row")
+    (is (= 'diff-header (row-tag (car SPLIT-ROWS)))))
+  (testing "a change row puts the deletion left and the addition right"
+    (is (= '("    5 " "gone" "│" "    5 " "here") (span-texts SPLIT-CHANGE)))
+    (is (= '(diff-context diff-del diff-meta diff-context diff-add)
+         (span-tags SPLIT-CHANGE))))
+  (testing "a context row is dim on both sides"
+    (is (= '(diff-context diff-context diff-meta diff-context diff-context)
+         (span-tags SPLIT-CONTEXT))))
+  (testing "text is kept alongside the spans so search still works"
+    (is (= "gone here" (row-text SPLIT-CHANGE)))
+    (is (= '(2) (search-matches SPLIT-ROWS "here"))))
+  (testing "rows stay attributed to their file and are selectable"
+    (is (= "a.txt" (row-path SPLIT-CHANGE)))
+    (is (= 'modified (row-status-code SPLIT-CHANGE)))
+    (is (= #t (row-selectable? SPLIT-CHANGE))))
+  (testing "a change row refers to both its deletion and its addition"
+    (is (= '((0 . 1) (0 . 2)) (row-line-refs SPLIT-CHANGE))))
+  (testing "a context row has no stageable line"
+    (is (= '() (row-line-refs SPLIT-CONTEXT))))
+  (testing "the new-file line is kept for visiting the file"
+    (is (= 5 (row-line SPLIT-CHANGE)))))
 
 ;; apply-fold-state overwrites struct flags from the map.
 (define FS2 (make-fold-state))

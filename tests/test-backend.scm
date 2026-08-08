@@ -14,10 +14,10 @@
 ;;; Requires the steel-test package in ~/.steel/cogs.
 
 (require "steel-test/test.scm")
-(require "../cogs/juju/backend-interface.scm")
-(require "../cogs/juju/backend-detect.scm")
-(require "../cogs/juju/backend-git.scm")
-(require "../cogs/juju/backend-jj.scm")
+(require "../src/backend-interface.scm")
+(require "../src/backend-detect.scm")
+(require "../src/backend-git.scm")
+(require "../src/backend-jj.scm")
 
 (deftest backend-selection
   (testing "a valid override wins"

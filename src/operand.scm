@@ -24,9 +24,12 @@
 ;;;
 ;;; Rules: a selected section row contributes every file in that section (whole
 ;;; file); a selected file row contributes that file (whole file); a selected
-;;; diff add/del row contributes just that line. When both a whole-file and
-;;; line-level selection land on the same file, whole-file wins (the coarser
-;;; operand subsumes the finer). Pure: rows in, specs out.
+;;; diff add/del row contributes just that line. A side-by-side diff row shows a
+;;; deletion and its replacement on one line and so contributes both: staging
+;;; there moves the whole change, which is the only reading that makes sense of
+;;; one screen line. When both a whole-file and line-level selection land on the
+;;; same file, whole-file wins (the coarser operand subsumes the finer). Pure:
+;;; rows in, specs out.
 
 (require "view-rows.scm")
 (require "model.scm")
@@ -62,8 +65,12 @@
               rows))]
         ;; A file row: the whole file.
         [(eq? (row-type r) 'file) (list (file-contrib r))]
-        ;; A diff add/del body row: just that line. Context/meta/header rows
-        ;; carry no change, so they contribute nothing.
+        ;; A side-by-side diff row: one contribution per change line on it
+        ;; (none for a context row, whose refs are empty).
+        [(and (eq? (row-type r) 'diff) (row-line-refs r))
+          (map (lambda (ref) (ref-contrib r ref)) (row-line-refs r))]
+        ;; A unified diff add/del body row: just that line. Context/meta/header
+        ;; rows carry no change, so they contribute nothing.
         [(and (eq? (row-type r) 'diff)
             (row-hunk-index r)
             (or (eq? (row-tag r) 'diff-add) (eq? (row-tag r) 'diff-del)))
@@ -80,6 +87,13 @@
     'file))
 
 (define (lines-contrib r)
+  (make-lines-contrib r (row-hunk-index r) (row-body-line-index r)))
+
+;; One (hunk-index . body-line-index) ref off a split row.
+(define (ref-contrib r ref)
+  (make-lines-contrib r (car ref) (cdr ref)))
+
+(define (make-lines-contrib r hunk-index body-line-index)
   (hash 'section-kind (row-section-kind r)
     'path
     (row-path r)
@@ -88,9 +102,9 @@
     'scope
     'lines
     'hunk-index
-    (row-hunk-index r)
+    hunk-index
     'body-line-index
-    (row-body-line-index r)))
+    body-line-index))
 
 ;;; Merging ;;;
 

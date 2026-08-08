@@ -16,8 +16,8 @@
 ;;; to your init.scm (forge install) or `(require "juju.scm")` if installed via
 ;;; install.sh. See keybindings-example.scm for a suggested keymap.
 
-(require (prefix-in cmd. "cogs/juju/commands.scm"))
-(require "cogs/juju/config.scm")
+(require (prefix-in cmd. "src/commands.scm"))
+(require "src/config.scm")
 
 (provide juju
   ;; configuration setters/getters (see config.scm)
