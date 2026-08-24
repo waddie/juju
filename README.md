@@ -284,12 +284,15 @@ have (hopefully) sensible defaults; set only what you want to change.
 | `(set-juju-colocated-default! sym)` | `'jj`      | Backend for a colocated repo (`'git`/`'jj`) |
 | `(set-juju-auto-refresh! bool)`     | `#t`       | Typed commands refresh an open view         |
 | `(set-juju-warn-colocated! bool)`   | `#t`       | Show the colocated `git`→`jj` desync note   |
-| `(set-juju-overlay-scale! pct)`     | `90`       | Overlay size, percent of the terminal       |
+| `(set-juju-overlay-scale! pct)`     | `'auto`    | Overlay size: `'auto`, or a percent         |
 | `(set-juju-section-color! sym)`     | `'yellow`  | Section-header colour                       |
 | `(set-juju-diff-mode! sym)`         | `'unified` | Diff view mode: `'unified` or `'split`      |
 
 The colour symbol is one of `'yellow 'green 'cyan 'blue 'magenta 'red 'white`
 (an unknown name falls back to the theme default).
+
+`'auto` overlay scale follows Helix: fullscreen on a terminal narrower than 200
+columns, 90% at or above. A percentage pins the size at any width.
 
 ## Requirements
 

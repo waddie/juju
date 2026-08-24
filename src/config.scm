@@ -61,10 +61,12 @@
 (define (juju-warn-colocated) (unbox *warn-colocated*))
 (define (set-juju-warn-colocated! on?) (set-box! *warn-colocated* on?))
 
-;; Overlay size as a percentage of the terminal (view placement). The status and
-;; text views float as centred modals at this scale; lower it for a tighter
-;; popup, raise it toward 100 for near-fullscreen. Clamped to 10..100 by render.
-(define *overlay-scale* (box 90))
+;; Overlay size (view placement). The status and text views float as centred
+;; modals at this scale. 'auto follows Helix: fullscreen on a terminal under
+;; 200 columns, 90% at or above. Set a percentage instead to pin the size at
+;; any width; lower it for a tighter popup, raise it toward 100 for
+;; near-fullscreen. A percentage is clamped to 10..100 by render.
+(define *overlay-scale* (box 'auto))
 (define (juju-overlay-scale) (unbox *overlay-scale*))
 (define (set-juju-overlay-scale! pct) (set-box! *overlay-scale* pct))
 
